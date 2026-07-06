@@ -1,0 +1,499 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>100세 은퇴 준비 시뮬레이터</title>
+  <meta name="description" content="60세 은퇴, 100세까지 — 필요한 월 저축액과 연금저축·IRP·ISA 절세 계좌 배분까지 한 번에 계산하는 시뮬레이터" />
+  <meta property="og:title" content="100세 은퇴 준비 시뮬레이터" />
+  <meta property="og:description" content="월 저축액 계산 + 연금저축·IRP·ISA 절세 배분 플랜" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css" />
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.3.1/umd/react.production.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.3.1/umd/react-dom.production.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/prop-types/15.8.1/prop-types.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/recharts/2.12.7/Recharts.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.24.7/babel.min.js"></script>
+  <style>
+    * { margin: 0; }
+    body { background: #F2F3F5; }
+    input[type="range"] { -webkit-appearance: none; appearance: auto; }
+  </style>
+</head>
+<body>
+  <div id="root"></div>
+  <script type="text/babel" data-presets="react">
+const { useState, useMemo } = React;
+const {
+  AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip,
+  ResponsiveContainer, ReferenceLine,
+} = Recharts;
+
+// ─── 디자인 토큰 ───────────────────────────────────────────
+const T = {
+  bg: "#F2F3F5",
+  card: "#FFFFFF",
+  navy: "#101A33",
+  blue: "#1456F0",
+  blueSoft: "#EAF0FE",
+  red: "#E5484D",
+  green: "#0BA05F",
+  greenSoft: "#E6F6EF",
+  amber: "#B7791F",
+  amberSoft: "#FDF3E0",
+  gray: "#6B7280",
+  line: "#E7E9EE",
+};
+
+const fmt = (n) =>
+  Math.round(n).toLocaleString("ko-KR");
+const fmtEok = (n) => {
+  const eok = n / 100000000;
+  return eok >= 1 ? `${eok.toFixed(1)}억` : `${Math.round(n / 10000).toLocaleString()}만`;
+};
+
+// ─── 공통 컴포넌트 ─────────────────────────────────────────
+const Card = ({ children, accent, style }) => (
+  <div
+    style={{
+      background: T.card,
+      borderRadius: 20,
+      padding: "26px 28px",
+      boxShadow: "0 2px 14px rgba(16,26,51,0.06)",
+      borderLeft: accent ? `5px solid ${accent}` : "none",
+      ...style,
+    }}
+  >
+    {children}
+  </div>
+);
+
+const Label = ({ children }) => (
+  <div
+    style={{
+      fontSize: 12,
+      fontWeight: 700,
+      letterSpacing: "0.08em",
+      textTransform: "uppercase",
+      color: T.gray,
+      marginBottom: 6,
+    }}
+  >
+    {children}
+  </div>
+);
+
+const Slider = ({ label, value, min, max, step, suffix, onChange, color = T.blue }) => (
+  <div style={{ marginBottom: 22 }}>
+    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", marginBottom: 8 }}>
+      <span style={{ fontSize: 15, fontWeight: 600, color: T.navy }}>{label}</span>
+      <span style={{ fontSize: 22, fontWeight: 800, color, letterSpacing: "-0.02em" }}>
+        {value}{suffix}
+      </span>
+    </div>
+    <input
+      type="range"
+      min={min} max={max} step={step} value={value}
+      onChange={(e) => onChange(Number(e.target.value))}
+      style={{ width: "100%", accentColor: color, height: 4, cursor: "pointer" }}
+    />
+  </div>
+);
+
+const MoneyInput = ({ label, value, onChange, hint }) => (
+  <div style={{ marginBottom: 20 }}>
+    <div style={{ fontSize: 15, fontWeight: 600, color: T.navy, marginBottom: 8 }}>{label}</div>
+    <div style={{ position: "relative" }}>
+      <span style={{ position: "absolute", left: 16, top: "50%", transform: "translateY(-50%)", color: T.gray, fontWeight: 600 }}>₩</span>
+      <input
+        type="text"
+        inputMode="numeric"
+        value={fmt(value)}
+        onChange={(e) => {
+          const raw = e.target.value.replace(/[^0-9]/g, "");
+          onChange(raw === "" ? 0 : Number(raw));
+        }}
+        style={{
+          width: "100%", boxSizing: "border-box",
+          padding: "14px 16px 14px 38px",
+          fontSize: 18, fontWeight: 700, textAlign: "right",
+          color: T.navy, border: `1.5px solid ${T.line}`, borderRadius: 12,
+          outline: "none", fontFamily: "inherit",
+        }}
+        onFocus={(e) => (e.target.style.borderColor = T.blue)}
+        onBlur={(e) => (e.target.style.borderColor = T.line)}
+      />
+    </div>
+    {hint && <div style={{ fontSize: 12.5, color: T.gray, marginTop: 6, textAlign: "right" }}>{hint}</div>}
+  </div>
+);
+
+const Row = ({ k, v, color = T.navy, bold }) => (
+  <div style={{ display: "flex", justifyContent: "space-between", padding: "13px 0", borderBottom: `1px solid ${T.line}` }}>
+    <span style={{ fontSize: 14.5, color: T.gray }}>{k}</span>
+    <span style={{ fontSize: 15.5, fontWeight: bold ? 800 : 700, color }}>{v}</span>
+  </div>
+);
+
+// ─── 메인 ─────────────────────────────────────────────────
+function RetirementSimulator() {
+  const [age, setAge] = useState(40);
+  const [saveStart, setSaveStart] = useState(40);   // 저축 시작 나이
+  const [workStart, setWorkStart] = useState(40);   // 소득(취업) 시작 나이
+  const [monthlyCost, setMonthlyCost] = useState(3000000);
+  const [pension, setPension] = useState(1000000);
+  const [assets, setAssets] = useState(100000000);
+  const [inflation, setInflation] = useState(2.5);
+  const [ret, setRet] = useState(5.0);
+  const [lowIncome, setLowIncome] = useState(true); // 총급여 5,500만 이하 여부
+
+  const R = useMemo(() => {
+    const RETIRE = 60, DEATH = 100;
+    const saveFrom = Math.min(59, Math.max(age, saveStart));   // 저축 시작(현재 나이 이후)
+    const workFrom = Math.min(59, Math.max(age, workStart));   // 소득 시작
+    const isaUnlock = Math.min(19, Math.max(15, workFrom));    // ISA: 19세~, 근로소득 있으면 15세~
+    const yearsToRetire = RETIRE - age;
+    const retireYears = DEATH - RETIRE;
+    const g = inflation / 100;
+    const r = ret / 100;
+    const rm = Math.pow(1 + r, 1 / 12) - 1;
+
+    // 60세 시점 물가 반영
+    const infl = Math.pow(1 + g, yearsToRetire);
+    const costAt60 = monthlyCost * infl;
+    const shortfallAt60 = Math.max(0, (monthlyCost - pension) * infl);
+
+    // 은퇴 기간 동안 부족분(매년 물가상승)의 현재가치 → 실질수익률로 할인
+    const realAnnual = (1 + r) / (1 + g) - 1;
+    const realM = Math.pow(1 + realAnnual, 1 / 12) - 1;
+    const nRet = retireYears * 12;
+    const neededFund =
+      realM === 0
+        ? shortfallAt60 * nRet
+        : shortfallAt60 * (1 - Math.pow(1 + realM, -nRet)) / realM;
+
+    // 현재 자산의 60세 가치
+    const assetsAt60 = assets * Math.pow(1 + r, yearsToRetire);
+    const gap = Math.max(0, neededFund - assetsAt60);
+
+    // 필요 월 저축액 (저축 시작 나이 → 60세 구간)
+    const nSave = (RETIRE - saveFrom) * 12;
+    const monthlySave =
+      gap === 0 || nSave <= 0 ? 0 : gap * rm / (Math.pow(1 + rm, nSave) - 1);
+
+    // ── 절세 계좌 배분 ──
+    const annualSave = monthlySave * 12;
+    const PEN_LIMIT = 6000000;   // 연금저축 세액공제 한도
+    const IRP_LIMIT = 3000000;   // IRP 추가 한도 (합산 900만)
+    const ISA_LIMIT = 20000000;  // ISA 연 납입한도
+
+    const penAlloc = Math.min(annualSave, PEN_LIMIT);
+    const irpAlloc = Math.min(Math.max(0, annualSave - penAlloc), IRP_LIMIT);
+    const isaAlloc = Math.min(Math.max(0, annualSave - penAlloc - irpAlloc), ISA_LIMIT);
+    const genAlloc = Math.max(0, annualSave - penAlloc - irpAlloc - isaAlloc);
+
+    const creditRate = lowIncome ? 0.165 : 0.132;
+    const taxCredit = (penAlloc + irpAlloc) * creditRate;
+
+    // ── 자산 흐름 시뮬레이션 ──
+    const series = [];
+    let bal = assets;
+    for (let y = age; y <= DEATH; y++) {
+      series.push({ age: y, asset: Math.max(0, bal) });
+      for (let m = 0; m < 12; m++) {
+        bal *= 1 + rm;
+        if (y < RETIRE) {
+          if (y >= saveFrom) bal += monthlySave;
+        } else {
+          const t = y - RETIRE + m / 12;
+          bal -= shortfallAt60 * Math.pow(1 + g, t);
+        }
+      }
+    }
+
+    return {
+      yearsToRetire, retireYears, costAt60, shortfallAt60,
+      neededFund, assetsAt60, gap, monthlySave,
+      penAlloc, irpAlloc, isaAlloc, genAlloc, taxCredit, creditRate,
+      series, annualSave, saveFrom, workFrom, isaUnlock,
+    };
+  }, [age, saveStart, workStart, monthlyCost, pension, assets, inflation, ret, lowIncome]);
+
+  const allocBars = [
+    { name: "연금저축펀드", val: R.penAlloc, color: T.blue, badge: `세액공제 ${(R.creditRate * 100).toFixed(1)}%` },
+    { name: "IRP", val: R.irpAlloc, color: "#4D7CF5", badge: `세액공제 ${(R.creditRate * 100).toFixed(1)}%` },
+    { name: "ISA", val: R.isaAlloc, color: T.green, badge: "비과세 200~400만 + 9.9% 분리과세" },
+    { name: "일반계좌", val: R.genAlloc, color: "#9AA3B2", badge: "과세" },
+  ].filter((b) => b.val > 0);
+
+  return (
+    <div style={{
+      minHeight: "100vh", background: T.bg,
+      fontFamily: `"Pretendard", "Pretendard Variable", -apple-system, "Noto Sans KR", sans-serif`,
+      color: T.navy, paddingBottom: 60,
+    }}>
+
+      {/* 헤더 */}
+      <div style={{ background: T.navy, padding: "44px 24px 52px" }}>
+        <div style={{ maxWidth: 860, margin: "0 auto" }}>
+          <div style={{ fontSize: 12, fontWeight: 700, letterSpacing: "0.14em", color: "#8FA3D9", marginBottom: 12 }}>
+            RETIREMENT SIMULATOR
+          </div>
+          <h1 style={{ fontSize: 30, fontWeight: 800, color: "#fff", margin: 0, letterSpacing: "-0.03em", lineHeight: 1.25 }}>
+            100세 은퇴 준비 시뮬레이터
+          </h1>
+          <p style={{ color: "#B9C2D8", fontSize: 15, marginTop: 10, marginBottom: 0 }}>
+            60세 은퇴, 100세까지의 여정 — 절세 계좌(연금저축·IRP·ISA)에 얼마씩 나눠 담아야 할까요?
+          </p>
+        </div>
+      </div>
+
+      <div style={{ maxWidth: 860, margin: "-24px auto 0", padding: "0 20px", display: "flex", flexDirection: "column", gap: 20 }}>
+
+        {/* 입력 */}
+        <Card>
+          <Label>나의 조건 입력</Label>
+          <div style={{ height: 8 }} />
+          <Slider label="현재 나이" value={age} min={1} max={59} step={1} suffix="세" onChange={setAge} />
+          <div style={{ display: "flex", gap: 28, flexWrap: "wrap" }}>
+            <div style={{ flex: 1, minWidth: 220 }}>
+              <Slider label="저축 시작 나이" value={Math.max(age, saveStart)} min={age} max={59} step={1} suffix="세" onChange={setSaveStart} color="#4D7CF5" />
+            </div>
+            <div style={{ flex: 1, minWidth: 220 }}>
+              <Slider label="소득(취업) 시작 나이" value={Math.max(age, workStart)} min={age} max={59} step={1} suffix="세" onChange={setWorkStart} color="#4D7CF5" />
+            </div>
+          </div>
+          <div style={{ marginTop: -8, marginBottom: 18, fontSize: 12.5, color: T.gray, lineHeight: 1.6 }}>
+            💡 예: 어릴 때 증여받은 2,000만원을 현재 자산에 넣고, 저축 시작 나이를 성인 이후로 설정하면 "증여금만 굴리다가 취업 후 저축 시작" 시나리오가 됩니다. 저축 시작 전에는 현재 자산만 복리로 굴러갑니다.
+          </div>
+          <MoneyInput label="은퇴 후 희망 월 생활비 (현재가치)" value={monthlyCost} onChange={setMonthlyCost}
+            hint="은퇴 시점(60세) 물가로 자동 변환됩니다" />
+          <MoneyInput label="60세부터 받을 월 연금 (예상액)" value={pension} onChange={setPension} />
+          <MoneyInput label="현재 모은 자산 (저축/투자)" value={assets} onChange={setAssets} />
+          <div style={{ display: "flex", gap: 28, flexWrap: "wrap" }}>
+            <div style={{ flex: 1, minWidth: 220 }}>
+              <Slider label="물가상승률" value={inflation} min={0} max={6} step={0.1} suffix="%" onChange={setInflation} color={T.gray} />
+            </div>
+            <div style={{ flex: 1, minWidth: 220 }}>
+              <Slider label="기대수익률" value={ret} min={1} max={25} step={0.1} suffix="%" onChange={setRet} />
+            </div>
+          </div>
+          {/* 소득 구간 토글 */}
+          <div style={{ marginTop: 4 }}>
+            <div style={{ fontSize: 15, fontWeight: 600, marginBottom: 10 }}>연 총급여 (세액공제율 결정)</div>
+            <div style={{ display: "flex", gap: 8 }}>
+              {[
+                { v: true, t: "5,500만원 이하 · 16.5%" },
+                { v: false, t: "5,500만원 초과 · 13.2%" },
+              ].map((o) => (
+                <button key={String(o.v)} onClick={() => setLowIncome(o.v)}
+                  style={{
+                    flex: 1, padding: "12px 10px", borderRadius: 12, cursor: "pointer",
+                    fontSize: 14, fontWeight: 700, fontFamily: "inherit",
+                    border: `1.5px solid ${lowIncome === o.v ? T.blue : T.line}`,
+                    background: lowIncome === o.v ? T.blueSoft : "#fff",
+                    color: lowIncome === o.v ? T.blue : T.gray,
+                  }}>
+                  {o.t}
+                </button>
+              ))}
+            </div>
+          </div>
+          <div style={{ marginTop: 20, background: T.blueSoft, borderRadius: 12, padding: "14px 16px", fontSize: 13.5, color: "#3A5BB8", lineHeight: 1.6 }}>
+            계산은 <b>60세 은퇴 후 100세 사망</b>을 가정합니다. 연금과 생활비는 물가상승률만큼 매년 오른다고 가정하여 실질 구매력 차액 기준으로 계산합니다.
+          </div>
+        </Card>
+
+        {/* 핵심 결과 */}
+        <div style={{
+          background: `linear-gradient(135deg, ${T.blue}, #3D2ECC)`,
+          borderRadius: 20, padding: "30px 28px", color: "#fff",
+          boxShadow: "0 6px 24px rgba(20,86,240,0.28)",
+        }}>
+          <div style={{ fontSize: 14, fontWeight: 600, opacity: 0.85 }}>
+            {R.saveFrom}세부터 60세까지 매월 모아야 할 돈
+          </div>
+          <div style={{ fontSize: 44, fontWeight: 800, letterSpacing: "-0.03em", margin: "6px 0 10px" }}>
+            {fmt(R.monthlySave)} <span style={{ fontSize: 20, fontWeight: 600 }}>원</span>
+          </div>
+          <div style={{ fontSize: 14.5, opacity: 0.9, lineHeight: 1.65 }}>
+            현재 자산은 지금부터, 월 저축은 <b>{R.saveFrom}세</b>부터 60세까지 연 <b>{ret.toFixed(1)}%</b> 수익률로 운용하면
+            100세까지 월 <b>{fmt(monthlyCost / 10000)}만원</b>(현재가치) 수준의 생활이 가능합니다.
+          </div>
+        </div>
+
+        {/* ★ 절세 계좌 배분 — 시그니처 섹션 */}
+        <Card accent={T.green}>
+          <Label>절세 계좌 배분 플랜</Label>
+          <div style={{ fontSize: 20, fontWeight: 800, letterSpacing: "-0.02em", marginBottom: 4 }}>
+            연 {fmt(R.annualSave / 10000)}만원, 어디에 나눠 담을까?
+          </div>
+          <div style={{ fontSize: 13.5, color: T.gray, marginBottom: 16 }}>
+            세액공제 한도(연금저축 600만 → IRP 300만) 먼저 채우고, 남는 돈은 ISA(연 2,000만 한도)로 보내는 순서입니다.
+            아래 배분은 <b>취업 이후({R.workFrom}세~)</b> 기준이에요.
+          </div>
+
+          {/* 계좌별 가입 가능 시점 */}
+          <div style={{ background: T.bg, borderRadius: 14, padding: "16px 18px", marginBottom: 20 }}>
+            <div style={{ fontSize: 12.5, fontWeight: 700, color: T.gray, letterSpacing: "0.06em", marginBottom: 10 }}>
+              계좌별 시작 가능 시점
+            </div>
+            {[
+              { name: "연금저축펀드", when: "지금부터", note: `가입은 나이 제한 없음 · 세액공제는 소득 발생(${R.workFrom}세) 이후` },
+              { name: "ISA", when: `${R.isaUnlock}세부터`, note: R.isaUnlock < 19 ? "근로소득이 있으면 15세부터 가입 가능" : "만 19세 성인부터 가입 가능" },
+              { name: "IRP", when: `${R.workFrom}세부터`, note: "소득이 있어야 가입 가능 (취업 후)" },
+            ].map((a) => (
+              <div key={a.name} style={{ display: "flex", alignItems: "center", gap: 10, padding: "8px 0" }}>
+                <span style={{
+                  background: T.blueSoft, color: T.blue, fontSize: 12, fontWeight: 800,
+                  padding: "4px 10px", borderRadius: 999, whiteSpace: "nowrap",
+                }}>{a.when}</span>
+                <div>
+                  <span style={{ fontSize: 14, fontWeight: 700 }}>{a.name}</span>
+                  <span style={{ fontSize: 12.5, color: T.gray, marginLeft: 8 }}>{a.note}</span>
+                </div>
+              </div>
+            ))}
+            {R.saveFrom < R.workFrom && (
+              <div style={{ fontSize: 12.5, color: T.amber, marginTop: 8, lineHeight: 1.6 }}>
+                ※ 저축 시작({R.saveFrom}세)~취업({R.workFrom}세) 사이에는 세액공제를 못 받으므로, 이 구간은
+                {R.saveFrom >= R.isaUnlock ? " ISA와" : ""} 일반계좌·연금저축(공제 없이) 중심으로 모으게 됩니다.
+              </div>
+            )}
+          </div>
+
+          {/* 배분 스택 바 */}
+          {R.annualSave > 0 ? (
+            <>
+              <div style={{ display: "flex", height: 46, borderRadius: 12, overflow: "hidden", marginBottom: 18 }}>
+                {allocBars.map((b) => (
+                  <div key={b.name} style={{
+                    width: `${(b.val / R.annualSave) * 100}%`, background: b.color,
+                    display: "flex", alignItems: "center", justifyContent: "center",
+                    color: "#fff", fontSize: 12, fontWeight: 700, minWidth: 4,
+                  }}>
+                    {(b.val / R.annualSave) > 0.14 ? b.name : ""}
+                  </div>
+                ))}
+              </div>
+
+              {allocBars.map((b) => (
+                <div key={b.name} style={{ display: "flex", alignItems: "center", gap: 12, padding: "12px 0", borderBottom: `1px solid ${T.line}` }}>
+                  <div style={{ width: 12, height: 12, borderRadius: 4, background: b.color, flexShrink: 0 }} />
+                  <div style={{ flex: 1 }}>
+                    <div style={{ fontSize: 15, fontWeight: 700 }}>{b.name}</div>
+                    <div style={{ fontSize: 12, color: T.gray }}>{b.badge}</div>
+                  </div>
+                  <div style={{ textAlign: "right" }}>
+                    <div style={{ fontSize: 16, fontWeight: 800 }}>{fmt(b.val / 10000)}만원<span style={{ fontSize: 12, fontWeight: 600, color: T.gray }}>/년</span></div>
+                    <div style={{ fontSize: 12.5, color: T.gray }}>월 약 {fmt(b.val / 12)}원</div>
+                  </div>
+                </div>
+              ))}
+
+              {/* 절세 효과 */}
+              <div style={{ marginTop: 18, background: T.greenSoft, borderRadius: 14, padding: "18px 20px", display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
+                <div>
+                  <div style={{ fontSize: 13, fontWeight: 700, color: T.green }}>연말정산 세액공제 예상액</div>
+                  <div style={{ fontSize: 12.5, color: T.gray, marginTop: 2 }}>
+                    (연금저축 {fmt(R.penAlloc / 10000)}만 + IRP {fmt(R.irpAlloc / 10000)}만) × {(R.creditRate * 100).toFixed(1)}%
+                  </div>
+                </div>
+                <div style={{ fontSize: 26, fontWeight: 800, color: T.green }}>
+                  연 {fmt(R.taxCredit)}원
+                </div>
+              </div>
+
+              <div style={{ marginTop: 14, background: T.amberSoft, borderRadius: 12, padding: "14px 16px", fontSize: 13, color: T.amber, lineHeight: 1.65 }}>
+                ⚠️ 연금저축·IRP는 <b>55세 이후 연금 수령</b> 조건(중도해지 시 16.5% 기타소득세), ISA는 <b>3년 의무가입</b>이 있어요.
+                ISA 만기금을 연금계좌로 이전하면 이전액의 10%(최대 300만원)를 추가 세액공제 받을 수 있습니다.
+              </div>
+            </>
+          ) : (
+            <div style={{ padding: "24px 0", textAlign: "center", color: T.gray, fontSize: 15 }}>
+              🎉 현재 자산만으로도 목표 달성이 가능해요. 추가 저축이 필요 없습니다.
+            </div>
+          )}
+        </Card>
+
+        {/* 자산 흐름 차트 */}
+        <Card>
+          <Label>자산 흐름 시뮬레이션 (세전)</Label>
+          <div style={{ height: 300, marginTop: 12 }}>
+            <ResponsiveContainer width="100%" height="100%">
+              <AreaChart data={R.series} margin={{ top: 8, right: 12, left: 0, bottom: 0 }}>
+                <defs>
+                  <linearGradient id="assetFill" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="0%" stopColor={T.blue} stopOpacity={0.32} />
+                    <stop offset="100%" stopColor={T.blue} stopOpacity={0.02} />
+                  </linearGradient>
+                </defs>
+                <CartesianGrid stroke={T.line} vertical={false} />
+                <XAxis dataKey="age" tickFormatter={(v) => `${v}세`} tick={{ fontSize: 12, fill: T.gray }}
+                  ticks={[age, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100].filter((v, i, a) => v >= age && a.indexOf(v) === i)} />
+                <YAxis tickFormatter={fmtEok} tick={{ fontSize: 12, fill: T.gray }} width={44} />
+                <Tooltip
+                  formatter={(v) => [`${fmtEok(v)} 원`, "자산 규모"]}
+                  labelFormatter={(v) => `${v}세`}
+                  contentStyle={{ borderRadius: 12, border: `1px solid ${T.line}`, fontFamily: "inherit", fontSize: 13 }}
+                />
+                {R.saveFrom > age && (
+                  <ReferenceLine x={R.saveFrom} stroke="#4D7CF5" strokeDasharray="4 4"
+                    label={{ value: "저축 시작", position: "top", fill: "#4D7CF5", fontSize: 12, fontWeight: 700 }} />
+                )}
+                <ReferenceLine x={60} stroke={T.red} strokeDasharray="4 4"
+                  label={{ value: "은퇴", position: "top", fill: T.red, fontSize: 12, fontWeight: 700 }} />
+                <Area type="monotone" dataKey="asset" stroke={T.blue} strokeWidth={2.5} fill="url(#assetFill)" />
+              </AreaChart>
+            </ResponsiveContainer>
+          </div>
+        </Card>
+
+        {/* 필요 은퇴 자금 */}
+        <Card accent={T.blue}>
+          <Label>60세 시점 필요 은퇴 자금</Label>
+          <div style={{ fontSize: 36, fontWeight: 800, letterSpacing: "-0.03em", margin: "4px 0 8px" }}>
+            {fmt(R.neededFund)} <span style={{ fontSize: 18, fontWeight: 600, color: T.gray }}>원</span>
+          </div>
+          <div style={{ fontSize: 14, color: T.gray, lineHeight: 1.6 }}>
+            연금을 제외하고 부족한 생활비를 {R.retireYears}년간 충당하기 위해 은퇴 시점에 쥐고 있어야 하는 목돈입니다.
+          </div>
+        </Card>
+
+        {/* 물가의 무서움 */}
+        <Card accent={T.red}>
+          <Label>물가의 무서움</Label>
+          <div style={{ fontSize: 15, color: T.gray, marginTop: 4 }}>현재 월 {fmt(monthlyCost / 10000)}만원</div>
+          <div style={{ fontSize: 20, color: T.gray, margin: "2px 0" }}>↓</div>
+          <div style={{ fontSize: 32, fontWeight: 800, color: T.red, letterSpacing: "-0.02em" }}>
+            {fmt(R.costAt60)} 원
+          </div>
+          <div style={{ fontSize: 13, color: T.gray, marginTop: 4 }}>(60세 시점 명목 금액)</div>
+        </Card>
+
+        {/* 상세 리포트 */}
+        <Card>
+          <Label>상세 분석 리포트</Label>
+          <div style={{ marginTop: 6 }}>
+            <Row k="은퇴까지 남은 기간" v={`${R.yearsToRetire}년`} />
+            <Row k="저축 기간 (저축 시작~60세)" v={`${60 - R.saveFrom}년`} />
+            <Row k="절세계좌 풀가동 기간 (취업~60세)" v={`${60 - R.workFrom}년`} />
+            <Row k="은퇴 기간 (60세~100세)" v={`${R.retireYears}년`} />
+            <Row k="60세 시점 예상 부족 생활비 (월)" v={`${fmt(R.shortfallAt60)} 원`} color={T.red} />
+            <Row k="현재 자산의 60세 예상 가치" v={`${fmt(R.assetsAt60)} 원`} color={T.blue} />
+            <Row k="추가로 모아야 할 금액 (60세 시점)" v={`${fmt(R.gap)} 원`} bold />
+          </div>
+        </Card>
+
+        <div style={{ textAlign: "center", fontSize: 12.5, color: T.gray, lineHeight: 1.7, padding: "0 12px" }}>
+          본 시뮬레이션은 단순화된 가정(일정 수익률·물가상승률, 세전 기준)에 따른 참고용 계산입니다.
+          세액공제 한도·세율은 2026년 기준이며 세법 개정에 따라 달라질 수 있습니다.
+        </div>
+      </div>
+    </div>
+  );
+}
+
+ReactDOM.createRoot(document.getElementById("root")).render(<RetirementSimulator />);
+  </script>
+</body>
+</html>
